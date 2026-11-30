@@ -58,3 +58,11 @@
   (e.g. `./scripts/run-tests.sh -q`): agents already run there, and plain
   forms match permission allowlists — compound `cd <path> && ...` wrappers
   cannot be preapproved and will prompt every time.
+
+## Tools
+
+**Code exploring & reading**
+
+- Always start with codebase index if available instead of read, grep, etc.
+- It is essentially free in terms of token use.
+- It enables you to follow up with a much more targetted read.
