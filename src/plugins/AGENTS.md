@@ -57,6 +57,24 @@ plugin derives one from the provider's per-request token accounting.
 - No per-message annotation exists — the plugin API has no message-attached
   slot, so the footer badge and sidebar sparkline are the surfaces
 
+## git-status/
+
+Uncommitted working-copy changes in the sidebar, like `git status --short`.
+
+- Sidebar block via `sidebar.content`: `GIT 3 +12 −4`, then one `A`/`M`/`D`
+  line per file (12 shown, `+N more` beyond), and `GIT clean` when the copy
+  matches HEAD; click the header to collapse (global, memory-only)
+- Source is `client.vcs.status({ location })`, the same server endpoint the
+  diff viewer uses — no `git` process, no porcelain parsing. Returns
+  `{ file, additions, deletions, status }`; untracked files are `added`
+- Refresh: `filesystem.changed` / `vcs.branch.updated` debounce to one call
+  (300 ms); the active session's directory also polls every 10 s for commits,
+  checkouts, and writes outside the watched tree
+- An erroring directory (not a repository) renders no block; a successful
+  empty answer renders `GIT clean`
+- Cache is per directory in memory storage, so it survives plugin reloads and
+  dies with the TUI
+
 ## nono-sandbox.ts
 
 - Untouched by this repo's change flow: installed and updated by the nono
