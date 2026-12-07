@@ -70,7 +70,7 @@ The plugin is inert until a limit is configured. Two ways:
   // Yield to running children on the same budget before acquiring.
   "childFirst": true,
 
-  // Max time to wait for a child to go idle (0 = wait forever).
+  // Max time to wait for a child's current model call (0 = wait forever).
   "childWaitMs": 600000,
 
   // Diagnostics: append acquire/release lines to this file (omit = off).
@@ -90,6 +90,12 @@ Resolution order for a request: `groups` → `providers[providerID]` →
   `session.step.failed`, `session.retry.scheduled`,
   `session.execution.succeeded`, `session.execution.failed`,
   `session.execution.interrupted`, and `session.idle` as safety nets.
+- **Stale events are ignored.** Each release event carries a `created`
+  timestamp. An event created before the slot was acquired (or before the
+  queued acquire was requested) belongs to an earlier step, so it cannot free
+  a newer hold or cancel a newer wait. Without this, a step-end delayed past
+  the next dispatch would free the new request's slot and let a second session
+  in — the overlap the gate exists to prevent.
 - A slot is held only for the model call, not during tool execution. The
   subagent tool returns before the child runs, so the parent has already
   released its slot when the child acquires on its own provider.
@@ -104,9 +110,15 @@ parent waits; sometimes the parent wins and the child waits for one parent
 step.
 
 `childFirst: true` removes that race: before acquiring, a session lists its
-direct children and, if any are **running on the same budget**, waits for them
-to go idle. Children on a different or unlimited provider are ignored, so a
-remote subagent never makes a local parent yield.
+direct children and, if any are **decoding on the same budget**, waits for that
+model call to end. Children on a different or unlimited provider are ignored,
+so a remote subagent never makes a local parent yield.
+
+Whether a child is decoding comes from `session.step.started` /
+`session.step.ended`, not from the session's busy flag. A child that is only
+running tools (a build, a test run) is not using the GPU, so it does not make
+the parent wait. Sessions already mid-step when the plugin loads are not
+tracked until their next step starts; the semaphore still serializes them.
 
 The wait happens **before** the acquire. That ordering is load-bearing: the
 parent never holds a slot while waiting, so there is no hold-and-wait and no
@@ -137,10 +149,14 @@ relaxes the hierarchy ordering, never the GPU serialization.
 
 ## Scope and caveats
 
-- **Per location.** The plugin instance is per project/location. Child sessions
-  inherit the parent's location, so build + its subagents are covered. Two TUI
-  windows/projects on the same GPU get separate semaphores and do not
-  coordinate; use the inference server or a queueing proxy for a global limit.
+- **Per location, one server per project.** The plugin instance is per
+  project/location. Child sessions inherit the parent's location, so build +
+  its subagents are covered. But each OpenCode *server process* gets its own
+  gate: a second server for the same project (for example `opencode
+  --standalone` while a TUI server is live) has a separate semaphore, and the
+  two will decode concurrently on one GPU despite the config. Run one server
+  per project. Two TUI windows/projects on the same GPU likewise do not
+  coordinate; use an inference server that queues requests for a global limit.
 - **Agent loop only.** Title, compaction, and transient generate requests are
   not gated. With `compaction.auto: false` this is usually fine; see the
   deadlock note before adding them.
@@ -162,11 +178,13 @@ relaxes the hierarchy ordering, never the GPU serialization.
   two-session probe (each waited exactly the other's step). Re-probe after an
   OpenCode upgrade; if it stops holding, move the acquire to `http.request`
   (which definitely precedes the send) and release when the response body ends.
+  The design, open questions, and probe steps for that migration are in
+  `PLAN-http-request.md`.
 
 ## Tests
 
-Pure logic (config parsing, child selection, semaphores, provider isolation,
-leases):
+Pure logic (config parsing, child selection, step tracking, semaphores,
+provider isolation, stale releases, leases):
 
 ```sh
 bun test src/plugins/inference-gate

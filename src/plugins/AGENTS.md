@@ -146,11 +146,16 @@ asked to decode several requests at once.
   `idle` as safety nets. A slot is held only for the model call, not during
   tool execution — the subagent tool returns before the child runs, so the
   parent has already released
-- `childFirst` (default on) makes a session wait for its running children on
-  the *same* budget before acquiring. The wait is before the acquire, so the
-  parent never holds a slot while waiting — no hold-and-wait, no cycle. Never
-  move the acquire to turn start or gate compaction on the primary's budget;
-  both reintroduce deadlock (see the README)
+- Release events carry `created`; the gate ignores an event older than the
+  acquire (or the queued request) it would free, so a step-end delayed past the
+  next dispatch cannot free a newer hold and admit a second session
+- `childFirst` (default on) makes a session wait for its children that are in a
+  *model call* on the *same* budget before acquiring. Decoding state comes from
+  `session.step.started`/`step.ended` (`steps.ts`), not the busy flag: a child
+  running tools does not delay the parent. The wait is before the acquire, so
+  the parent never holds a slot while waiting — no hold-and-wait, no cycle.
+  Never move the acquire to turn start or gate compaction on the primary's
+  budget; both reintroduce deadlock (see the README)
 - Inert until configured. `config.json` sits next to `index.ts`
   (`config.example.json` is the template); `opencode.jsonc` plugin `options`
   wins over the file. No limits = no hook, no event subscription
@@ -161,13 +166,21 @@ asked to decode several requests at once.
   and a project); hooks are location-scoped, so only the matching instance
   gates a session. Event subscriptions are per instance and `release` is
   idempotent, so the duplicate delivery is harmless
-- Per location: child sessions inherit the parent's location, but separate TUI
-  windows/projects coordinate only through the inference server
+- Per location, and **one server per project**: a second server process for the
+  same project (`opencode --standalone` while a TUI server is live) gets its own
+  gate and the two decode concurrently despite the config. Separately loaded
+  locations (no shared parent) also do not coordinate; use an inference server
+  that queues requests for a global limit
 - Does not gate title/compaction/generate requests (agent loop only). A retry
   that does not re-run `context` can run ungated; there is no second lock
+- The native-HTTP boundary (`http.request` acquire, release on response close)
+  is the better long-term design: no stale events, retries per attempt, `kind`
+  makes auxiliary traffic explicit. Not verified on this version; the probe
+  steps and design are in `inference-gate/PLAN-http-request.md`
 - Options, deadlock and head-of-line blocking notes, and caveats:
   `inference-gate/README.md`
-- Parsing, child selection, and limiter are pure (`config.ts`, `children.ts`,
-  `limiter.ts`, injectable timers); `bun test src/plugins/inference-gate` covers
-  provider isolation, groups, child ordering, leases, and timeouts (delegate to
-  the test agent)
+- Parsing, child selection, step tracking, and the limiter are pure (`config.ts`,
+  `children.ts`, `steps.ts`, `limiter.ts`, injectable timers);
+  `bun test src/plugins/inference-gate` covers provider isolation, groups, child
+  ordering, step waits, stale releases, leases, and timeouts (delegate to the
+  test agent)
