@@ -26,7 +26,7 @@ export type GateOptions = {
   acquireTimeoutMs: number
   /** Yield to running children on the same budget before acquiring. */
   childFirst: boolean
-  /** Max time to wait for a child to go idle (0 = wait forever). */
+  /** Max time to wait for a child's current model call (0 = wait forever). */
   childWaitMs: number
   /** Append acquisition/release diagnostics to this file (undefined = off). */
   debugLog: string | undefined

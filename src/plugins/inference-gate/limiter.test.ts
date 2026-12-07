@@ -219,3 +219,48 @@ describe("safety valves", () => {
     expect(gate.state().active).toBe(0)
   })
 })
+
+describe("stale release events", () => {
+  test("an event created before the hold cannot free it", async () => {
+    const gate = new GateManager(parseGateOptions({ providers: { nativ: 1 } }))
+    await gate.acquire("nativ", "build")
+    const acquiredAt = Date.now()
+
+    // A delayed step-end from the *previous* step, older than the acquire.
+    expect(gate.release("build", acquiredAt - 1)).toBe(false)
+    expect(gate.state().held.map((entry) => entry.sessionID)).toEqual(["build"])
+
+    // A step-end that is newer than the acquire does free it.
+    expect(gate.release("build", acquiredAt + 1)).toBe(true)
+    expect(gate.state().held).toEqual([])
+  })
+
+  test("an event created at the acquire time frees the hold", async () => {
+    const gate = new GateManager(parseGateOptions({ providers: { nativ: 1 } }))
+    await gate.acquire("nativ", "build")
+    const acquiredAt = Date.now()
+
+    gate.release("build", acquiredAt)
+    expect(gate.state().held).toEqual([])
+  })
+
+  test("an event created before a queued wait cannot cancel it", async () => {
+    const gate = new GateManager(parseGateOptions({ providers: { nativ: 1 } }))
+    await gate.acquire("nativ", "build")
+
+    let acquired = false
+    const second = gate.acquire("nativ", "commit").then(() => {
+      acquired = true
+    })
+    await flush()
+    expect(acquired).toBe(false)
+
+    // Stale: created before the commit's acquire request. Must not cancel it.
+    expect(gate.release("commit", Date.now() - 60_000)).toBe(false)
+    expect(gate.state().waiting).toBe(1)
+
+    gate.release("build")
+    await second
+    expect(acquired).toBe(true)
+  })
+})

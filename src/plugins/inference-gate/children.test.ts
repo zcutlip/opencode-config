@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { isBusy, runningChildren, sameGate, type SessionLike } from "./children.ts"
+import { childrenInStep, isBusy, sameGate, type SessionLike } from "./children.ts"
 import { parseGateOptions } from "./config.ts"
 
 const options = parseGateOptions({ providers: { nativ: 1, "opencode-go": 1 } })
@@ -47,25 +47,41 @@ function child(overrides: Partial<SessionLike> = {}): SessionLike {
   }
 }
 
-describe("runningChildren", () => {
-  test("keeps a running child on the same budget", () => {
-    expect(runningChildren([child()], "parent", "provider:nativ", options).map((c) => c.id)).toEqual(["child"])
+/** A step tracker that reports exactly the given session IDs as decoding. */
+function decoding(...ids: string[]): (sessionID: string) => boolean {
+  const set = new Set(ids)
+  return (sessionID) => set.has(sessionID)
+}
+
+describe("childrenInStep", () => {
+  test("keeps a child that is in a model call on the same budget", () => {
+    expect(childrenInStep([child()], "parent", "provider:nativ", options, decoding("child")).map((c) => c.id)).toEqual([
+      "child",
+    ])
   })
 
-  test("drops idle children", () => {
-    const idle = child({ id: "idle", time: { busy: 10, idle: 20 } })
-    expect(runningChildren([idle], "parent", "provider:nativ", options)).toEqual([])
+  test("drops a child that is not in a model call", () => {
+    expect(childrenInStep([child()], "parent", "provider:nativ", options, decoding())).toEqual([])
+  })
+
+  test("drops a busy child that is only running tools", () => {
+    const busy = child({ time: { busy: 20, idle: 10 } })
+    expect(childrenInStep([busy], "parent", "provider:nativ", options, decoding())).toEqual([])
   })
 
   test("drops children on another provider", () => {
     const remote = child({ id: "remote", model: { providerID: "remote-only" } })
     const other = child({ id: "other", model: { providerID: "opencode-go" } })
-    expect(runningChildren([remote, other], "parent", "provider:nativ", options)).toEqual([])
+    expect(childrenInStep([remote, other], "parent", "provider:nativ", options, decoding("remote", "other"))).toEqual([])
   })
 
   test("drops grandchildren, which the parent did not spawn", () => {
     const grandchild = child({ id: "grandchild", parentID: "child" })
-    expect(runningChildren([grandchild], "parent", "provider:nativ", options)).toEqual([])
+    expect(childrenInStep([grandchild], "parent", "provider:nativ", options, decoding("grandchild"))).toEqual([])
+  })
+
+  test("keeps a child only if it shares the parent's budget", () => {
+    expect(childrenInStep([child()], "parent", "provider:opencode-go", options, decoding("child"))).toEqual([])
   })
 
   test("children in the same group share the parent's budget", () => {
@@ -73,6 +89,8 @@ describe("runningChildren", () => {
       groups: [{ name: "gpu", providers: ["nativ", "other"], maxConcurrent: 1 }],
     })
     const sibling = child({ id: "sibling", model: { providerID: "other" } })
-    expect(runningChildren([sibling], "parent", "group:gpu", grouped).map((c) => c.id)).toEqual(["sibling"])
+    expect(
+      childrenInStep([sibling], "parent", "group:gpu", grouped, decoding("sibling")).map((c) => c.id),
+    ).toEqual(["sibling"])
   })
 })

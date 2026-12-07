@@ -106,6 +106,11 @@ type Held = {
   release: () => void
 }
 
+type Pending = {
+  cancelled: boolean
+  requestedAt: number
+}
+
 export type GateManagerDeps = {
   timers?: Timers
   onWarn?: (message: string) => void
@@ -118,7 +123,7 @@ export type GateManagerDeps = {
 export class GateManager {
   private readonly semaphores = new Map<string, Semaphore>()
   private readonly held = new Map<string, Held>()
-  private readonly pending = new Map<string, { cancelled: boolean }>()
+  private readonly pending = new Map<string, Pending>()
   private readonly timers: Timers
   private readonly onWarn: (message: string) => void
 
@@ -163,7 +168,7 @@ export class GateManager {
     }
 
     const semaphore = this.semaphore(limit)
-    const ticket = { cancelled: false }
+    const ticket: Pending = { cancelled: false, requestedAt: Date.now() }
     this.pending.set(sessionID, ticket)
 
     try {
@@ -206,12 +211,26 @@ export class GateManager {
     this.held.set(sessionID, held)
   }
 
-  /** Free the session's slot (no-op when it holds none). */
-  release(sessionID: string | undefined): void {
-    if (!sessionID) return
+  /**
+   * Free the session's slot (no-op when it holds none). When `eventCreatedAt`
+   * is supplied, an event created before the request was admitted is stale:
+   * a delayed step-end from the previous step must not free the current hold
+   * or cancel the current wait. Returns whether anything was freed.
+   */
+  release(sessionID: string | undefined, eventCreatedAt?: number): boolean {
+    if (!sessionID) return false
+    let freed = false
     const ticket = this.pending.get(sessionID)
-    if (ticket) ticket.cancelled = true
-    this.held.get(sessionID)?.release()
+    if (ticket && (eventCreatedAt === undefined || eventCreatedAt >= ticket.requestedAt)) {
+      ticket.cancelled = true
+      freed = true
+    }
+    const held = this.held.get(sessionID)
+    if (held && (eventCreatedAt === undefined || eventCreatedAt >= held.acquiredAt)) {
+      held.release()
+      freed = true
+    }
+    return freed
   }
 
   releaseAll(): void {

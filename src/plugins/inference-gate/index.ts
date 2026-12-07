@@ -1,8 +1,9 @@
 import { appendFileSync, readFileSync } from "node:fs"
 import { Plugin } from "@opencode/plugin"
-import { runningChildren, type SessionLike } from "./children.ts"
+import { childrenInStep, type SessionLike } from "./children.ts"
 import { parseGateOptions, resolveLimit, type GateOptions } from "./config.ts"
 import { GateManager } from "./limiter.ts"
+import { StepTracker } from "./steps.ts"
 
 // Serialize primary model calls per provider (or per configured group) so one
 // local GPU is not asked to decode several requests at once.
@@ -16,9 +17,11 @@ import { GateManager } from "./limiter.ts"
 // build agent, and vice versa.
 //
 // Child-first is an ordering rule, not a second lock: before acquiring, a
-// session with running children on the same budget waits for them to go idle.
-// The wait happens *before* the acquire, so the parent never holds a slot while
-// waiting. That is what keeps deadlock structurally impossible.
+// session with children in a model call on the same budget waits for those
+// calls to end. The wait happens *before* the acquire, so the parent never
+// holds a slot while waiting. That is what keeps deadlock structurally
+// impossible. Tool execution is not a model call, so it does not delay the
+// parent.
 
 type PluginContext = {
   options?: unknown
@@ -26,7 +29,6 @@ type PluginContext = {
   session: {
     hook(name: string, callback: (event: any) => Promise<void> | void): Promise<unknown>
     list(input: { parentID?: string; directory?: string; limit?: number }): Promise<{ data?: SessionLike[] }>
-    wait(input: { sessionID: string }): Promise<void>
   }
   event?: { subscribe(input: { types: string[]; signal?: AbortSignal }): AsyncIterable<any> }
 }
@@ -87,13 +89,15 @@ function withTimeout<T>(promise: Promise<T>, ms: number, onTimeout: () => void):
 }
 
 /**
- * Yield to running children that share the parent's budget. Called before the
- * parent acquires, so no slot is held while waiting.
+ * Yield to children that are inside a model call on the same budget. Called
+ * before the parent acquires, so no slot is held while waiting. A child that
+ * is only running tools is not decoding, so it does not block the parent.
  */
 async function yieldToChildren(
   ctx: PluginContext,
   options: GateOptions,
   event: any,
+  steps: StepTracker,
   warn: (message: string) => void,
   debug: (line: string) => void,
 ): Promise<void> {
@@ -115,17 +119,17 @@ async function yieldToChildren(
     return
   }
 
-  const running = runningChildren(children, parentID, parentLimit.key, options)
+  const decoding = childrenInStep(children, parentID, parentLimit.key, options, (id) => steps.isInStep(id))
   debug(
-    `child-first parent=${parentID} key=${parentLimit.key} listed=${children.length} running=[${running.map((c) => c.id).join(",")}]`,
+    `child-first parent=${parentID} key=${parentLimit.key} listed=${children.length} decoding=[${decoding.map((c) => c.id).join(",")}]`,
   )
-  if (running.length === 0) return
+  if (decoding.length === 0) return
 
   await Promise.all(
-    running.map(async (child) => {
+    decoding.map(async (child) => {
       try {
-        await withTimeout(ctx.session.wait({ sessionID: child.id }), options.childWaitMs, () => {
-          warn(`child ${child.id} still running after ${options.childWaitMs}ms; proceeding`)
+        await withTimeout(steps.waitForStepEnd(child.id), options.childWaitMs, () => {
+          warn(`child ${child.id} still in a model call after ${options.childWaitMs}ms; proceeding`)
           debug(`child-first-timeout parent=${parentID} child=${child.id} after=${options.childWaitMs}ms`)
         })
         debug(`child-first-wait-done parent=${parentID} child=${child.id}`)
@@ -137,10 +141,12 @@ async function yieldToChildren(
   )
 }
 
-// Events that mean "the model call that was holding this slot is over".
-// `step.ended` is one agent-loop model call (the cache-watch plugin uses the
-// same event for per-step tokens). The rest are failure/idle safety nets.
-const RELEASE_EVENTS = [
+// A step starts when its model call begins and ends when that call is over.
+// `step.ended` is one agent-loop model call; the rest are failure/idle safety
+// nets. The event's `created` timestamp lets a delayed event for an old step
+// be ignored instead of freeing a newer hold.
+const GATE_EVENTS = [
+  "session.step.started",
   "session.step.ended",
   "session.step.failed",
   "session.retry.scheduled",
@@ -172,6 +178,7 @@ export default Plugin.define({
         }
       : () => {}
     const gate = new GateManager(options, { onWarn: warn })
+    const steps = new StepTracker()
 
     console.info(`[inference-gate] active: ${describe(options)}`)
     debug(`setup active location=${ctx.location?.directory} ${describe(options)}`)
@@ -184,7 +191,7 @@ export default Plugin.define({
       // behind by a missed step-end before waiting or acquiring, so a stale
       // slot can never pair with a child-first wait into a stall.
       if (typeof sessionID === "string") gate.release(sessionID)
-      if (options.childFirst) await yieldToChildren(ctx, options, event, warn, debug)
+      if (options.childFirst) await yieldToChildren(ctx, options, event, steps, warn, debug)
       const started = Date.now()
       await gate.acquire(providerID, sessionID)
       debug(
@@ -196,12 +203,20 @@ export default Plugin.define({
     if (ctx.event) {
       void (async () => {
         try {
-          for await (const event of ctx.event!.subscribe({ types: RELEASE_EVENTS, signal: controller.signal })) {
+          for await (const event of ctx.event!.subscribe({ types: GATE_EVENTS, signal: controller.signal })) {
             const sessionID = event?.data?.sessionID
-            if (typeof sessionID === "string") {
-              debug(`release-event type=${event?.type} session=${sessionID}`)
-              gate.release(sessionID)
+            if (typeof sessionID !== "string") continue
+            if (event.type === "session.step.started") {
+              steps.started(sessionID)
+              debug(`step-started session=${sessionID}`)
+              continue
             }
+            steps.ended(sessionID)
+            const created = typeof event.created === "number" ? event.created : undefined
+            const freed = gate.release(sessionID, created)
+            debug(
+              `release-event type=${event.type} session=${sessionID} created=${created} freed=${freed}${freed ? "" : " (stale or no hold)"}`,
+            )
           }
         } catch (error) {
           if (!controller.signal.aborted) console.warn("[inference-gate] event stream ended", error)
@@ -213,6 +228,7 @@ export default Plugin.define({
 
     return () => {
       controller.abort()
+      steps.clear()
       gate.releaseAll()
     }
   },
