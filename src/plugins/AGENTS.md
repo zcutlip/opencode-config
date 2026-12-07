@@ -131,3 +131,43 @@ so an idle session used to walk prompts from every other session and project.
 - Recall restores text only: `@file`/`@agent` mention extmarks cannot be
   re-created from a plugin, so a recalled prompt with mentions submits as plain
   text
+
+## inference-gate/
+
+Per-provider cap on concurrent primary model calls, so one local GPU is not
+asked to decode several requests at once.
+
+- Gated by the *resolved request provider* (`event.model.providerID`), not by
+  agent or session. A remote commit agent never waits behind a local build
+  agent; two local providers on one GPU share a configured `groups` budget
+- Acquire in `ctx.session.hook("context")` (awaited before dispatch); release
+  on `session.step.ended` with `step.failed`, `retry.scheduled`,
+  `execution.succeeded`, `execution.failed`, `execution.interrupted`, and
+  `idle` as safety nets. A slot is held only for the model call, not during
+  tool execution — the subagent tool returns before the child runs, so the
+  parent has already released
+- `childFirst` (default on) makes a session wait for its running children on
+  the *same* budget before acquiring. The wait is before the acquire, so the
+  parent never holds a slot while waiting — no hold-and-wait, no cycle. Never
+  move the acquire to turn start or gate compaction on the primary's budget;
+  both reintroduce deadlock (see the README)
+- Inert until configured. `config.json` sits next to `index.ts`
+  (`config.example.json` is the template); `opencode.jsonc` plugin `options`
+  wins over the file. No limits = no hook, no event subscription
+- Defaults are safety valves, not policy: `leaseMs` 15 min (auto-release a
+  stuck slot, logged with `state()`), `acquireTimeoutMs` 0 (wait for the lease
+  rather than admitting a second request), `childWaitMs` 10 min
+- Two plugin instances exist when two locations are loaded (e.g. this config
+  and a project); hooks are location-scoped, so only the matching instance
+  gates a session. Event subscriptions are per instance and `release` is
+  idempotent, so the duplicate delivery is harmless
+- Per location: child sessions inherit the parent's location, but separate TUI
+  windows/projects coordinate only through the inference server
+- Does not gate title/compaction/generate requests (agent loop only). A retry
+  that does not re-run `context` can run ungated; there is no second lock
+- Options, deadlock and head-of-line blocking notes, and caveats:
+  `inference-gate/README.md`
+- Parsing, child selection, and limiter are pure (`config.ts`, `children.ts`,
+  `limiter.ts`, injectable timers); `bun test src/plugins/inference-gate` covers
+  provider isolation, groups, child ordering, leases, and timeouts (delegate to
+  the test agent)
