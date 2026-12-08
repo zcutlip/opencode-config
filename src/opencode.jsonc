@@ -75,8 +75,8 @@
       "mode": "subagent",
       "model": {
         "providerID": "opencode-go",
-        "model": "deepseek-v4.1-flash",
-        "variant": "low"
+        "model": "hy4-flash",
+        "variant": "none"
       },
       "steps": 10,
       "permissions": [
@@ -84,6 +84,7 @@
         { "action": "read", "resource": "*", "effect": "deny" }
       ]
     },
+
     // The exclusive commit route. OpenCode wiring only: mode, cheap permuting
     // model, step bound, and the permission fence live here — the agent's
     // Markdown (src/agents/commit.md) is harness-agnostic and carries none of
