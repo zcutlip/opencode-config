@@ -1,0 +1,6 @@
+id = "project-config"
+name = "Project config"
+version = "1.0.0"
+contract = "1.22"
+description = "Desktop toast for /init-config results."
+entry = "init.js"
