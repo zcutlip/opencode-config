@@ -3,6 +3,13 @@
 - Only live, auto-discovered plugins live here — everything in this directory
   loads into every running TUI (`~/.config/opencode` is a symlink to the
   repo's `./src`, and edits here hot-reload; no restart needed).
+- Each plugin is one package with parts resolved at its root (no
+  `package.json` needed): `index.ts` is the server part, `tui.tsx` the TUI
+  part, and `plugin.toml` + `init.js` the OpenCode Desktop GUI part
+  (`contract = "1.22"`, CommonJS `init.js`; the app approves source +
+  capabilities before first run and lists it under Settings › Extensions ›
+  Plugins). The server exposes a local GUI part as `features.gui` through
+  `GET /api/plugin/gui?id=<plugin id>`.
 - `matrix-rain` used to live here; it is parked in
   `src/plugins-disabled/matrix-rain/` — see that directory's `AGENTS.md` for
   its architecture and dev harnesses.
@@ -32,6 +39,16 @@ wins after restart.
   the file while set; unparseable input falls back to "prompt"
 - Mode resolution lives in `mode.ts` (pure, no SDK imports);
   `bun test src/plugins/auto-approve` covers it (delegate to the test agent)
+- Desktop GUI part (`plugin.toml` + `init.js`, capability `server-write`):
+  palette command "Toggle auto-approve" (no default keybind — Desktop has no
+  leader equivalent) and a host-owned composer pill in the composer pill lane
+  (`ctx.AddComposerPill`, id `mode`, `AUTO` / `PROMPT`; hidden on drafts); its
+  `run` toggles and calls `pill.Refresh()` + `changed.Fire()`. Starting mode
+  is always `prompt` (no `cli.json` on Desktop);
+  answers `permission.asked` on all connected servers via
+  `POST /api/session/{id}/permission/{req}/reply` with `decision: "once"`
+  (404 = another window already answered, ignored); overrides in
+  `Store.Memory` shared across windows; failures go to `Console.Warn`
 
 ## cache-watch/
 
@@ -56,6 +73,13 @@ plugin derives one from the provider's per-request token accounting.
   those requests use different prompts and are not the main loop's cache
 - No per-message annotation exists — the plugin API has no message-attached
   slot, so the footer badge and sidebar sparkline are the surfaces
+- Desktop GUI part (`plugin.toml` + `init.js`): `composer.toolbar` badge and a
+  `sidebar.section` sparkline for the routed session (sidebar slots have no
+  session ID, so `Sessions.RoutedChanged` tracks it); same ratio, buckets,
+  collapse state and miss count, using semantic tokens
+  (`status-success`/`status-warning`/`status-danger`); `Store.Memory` history
+  fed by `session.step.ended` on all servers; sessions in progress seed from
+  `Session.usage` (`cacheRead`/`cacheWrite`/`input`) instead of messages
 
 ## git-status/
 
@@ -74,6 +98,12 @@ Uncommitted working-copy changes in the sidebar, like `git status --short`.
   empty answer renders `GIT clean`
 - Cache is per directory in memory storage, so it survives plugin reloads and
   dies with the TUI
+- Desktop GUI part (`plugin.toml` + `init.js`): same block in
+  `sidebar.section` (fed `props.directory`), reading the same endpoint through
+  the host's cached `Server.Resource` read with an epoch signal version bumped
+  by debounced `filesystem.changed` / `vcs.branch.updated` events and a 10 s
+  `task.wait` poll; semantic tokens replace theme feedback colors; collapse
+  state in `Store.Memory`
 
 ## nono-sandbox.ts
 
@@ -105,6 +135,11 @@ Scaffolds a stub `.opencode/opencode.jsonc` in the session's project —
   the `edit` fence on `.opencode/opencode.jsonc` is not routed around it
 - Decision logic in `init.ts` (injectable fs, no SDK imports);
   `bun test src/plugins/project-config` covers it (delegate to the test agent)
+- Desktop GUI part (`plugin.toml` + `init.js`): listens for the RPC event on
+  the server event stream (`Server.OnEvent("rpc.project-config.configInit")`)
+  and shows the same created / skipped / failed toast via `Toast.Show`
+  (`duration: 8`, variants `success` / `default` / `error`), filtered to the
+  routed session or composer directory; the server part needs no change
 
 ## session-history/
 
@@ -131,6 +166,10 @@ so an idle session used to walk prompts from every other session and project.
 - Recall restores text only: `@file`/`@agent` mention extmarks cannot be
   re-created from a plugin, so a recalled prompt with mentions submits as plain
   text
+- TUI-only: the Desktop composer's ↑/↓ history is the native suggestion
+  machine, not an overridable keymap command, and the GUI API exposes no
+  history control (only `Composer.Text`/`SetText` and `Submitted`), so there
+  is no Desktop GUI part
 
 ## inference-gate/
 

@@ -25,3 +25,21 @@ Prompt-cache visibility for the current session.
   so the footer badge and sidebar sparkline are the surfaces
 - Colors use `text.feedback.<kind>.base` with fallbacks to muted/base; a host
   that resolves no theme renders the badge in the default color
+
+## Desktop
+
+`plugin.toml` + `init.js` are the OpenCode Desktop GUI part (`contract =
+"1.22"`), enabled after the app's plugin approval prompt.
+
+- Surfaces: composer toolbar badge (`composer.toolbar`, `props.sessionId`) and
+  a sidebar sparkline (`sidebar.section`, rendered for the routed session —
+  sidebar slots carry no session ID, so the routed session is tracked via
+  `Sessions.RoutedChanged`)
+- Same ratio, buckets, eighth-block sparkline, collapse toggle, and miss count
+  as `tui.tsx`; colors are Desktop semantic tokens (`status-success`,
+  `status-warning`, `status-danger`)
+- Source: `session.step.ended` on all connected servers, kept per session in
+  `Store.Memory` (`local.cache-watch.history`); sessions in progress seed from
+  `Session.usage` (flat `cacheRead` / `cacheWrite` / `input`) instead of
+  scanning messages, and the first finished step replaces the seed
+- `session.usage.updated` and `session.usage.recorded` remain ignored

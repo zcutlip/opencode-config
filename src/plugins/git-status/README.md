@@ -24,3 +24,20 @@ Uncommitted working-copy changes in the sidebar, in `git status --short` shape
   ellipsis (`Screenshot 2026-1…8.51.46 PM.png`); a long directory keeps its
   tail, the part nearest the file
 - Colors use `text.feedback.<kind>.base` with fallbacks to muted/base
+
+## Desktop
+
+`plugin.toml` + `init.js` are the OpenCode Desktop GUI part (`contract =
+"1.22"`), enabled after the app's plugin approval prompt.
+
+- Slot: `sidebar.section`, fed `props.directory` (the sidebar slots carry no
+  session ID) — the same `GIT N +A −D` header, file rows, `+N more`, and
+  collapse state as `tui.tsx`
+- Source: the same `GET /api/vcs/status?location[directory]=…` through the
+  host's cached `Server.Resource` read, whose version is an epoch signal;
+  `filesystem.changed` / `vcs.branch.updated` bump it after a 300 ms debounce
+  and a 10 s `task.wait` loop bumps it for the active directory
+- Errors render no block; an empty answer renders `GIT clean`
+- Colors are Desktop semantic tokens (`status-warning`, `status-success`,
+  `status-danger`, `text-weak`, `text-weaker`); collapse state is
+  `Store.Memory` (`local.git-status.ui`), no disk write

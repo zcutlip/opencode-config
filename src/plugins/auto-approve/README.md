@@ -64,6 +64,31 @@ After an OpenCode upgrade, read
 `~/.local/share/opencode/auto-approve-debug.log` — every resolution,
 approval, and failure lands there — before assuming the toggle logic broke.
 
+## Desktop
+
+`plugin.toml` + `init.js` are the OpenCode Desktop GUI part (`contract =
+"1.22"`, `capabilities = ["server-write"]` — the app asks for approval before
+the plugin first runs). Same root-session toggle semantics as the TUI part:
+
+- Command palette entry **Toggle auto-approve** (group "Permissions",
+  Settings › Shortcuts section "session") and a host-owned composer pill in
+  the composer pill lane above the session (`ctx.AddComposerPill`, id `mode`,
+  `AUTO` / `PROMPT`); its `run` callback toggles the session and the
+  contribution's `Refresh()` plus `changed.Fire()` makes the host re-run
+  `show`. Hidden on drafts (no session). No default keybind — Desktop has no
+  `<leader>` equivalent, so bind it in Settings › Shortcuts if wanted. (An
+  earlier `composer.toolbar` `ui.pill` slot rendered but its click did not
+  reach the plugin reliably, so the toggle moved to this host-owned surface.)
+- Starting mode is always `"prompt"`: `cli.json` is a terminal-only config and
+  Desktop has no `session.permissions` equivalent to read.
+- In auto-accept, `permission.asked` (subscribed on all connected servers) is
+  answered `decision: "once"` through
+  `POST /api/session/{sessionID}/permission/{requestID}/reply`; a 404 means
+  another window already answered and is ignored.
+- Overrides live in `Store.Memory` (`local.auto-approve.overrides`) — shared
+  across windows, survives plugin reloads, reset on app restart.
+- Failures go to the plugin console (`Console.Warn`), not a debug log file.
+
 ## Tests
 
 `bun test src/plugins/auto-approve` (delegate runs to the test agent) covers

@@ -38,6 +38,17 @@ and `mcp.servers` — so nothing changes behavior until it is filled in.
   that guards `.opencode/opencode.jsonc` against agent edits.
 - Idempotent — a second run is a no-op skip.
 
+## Desktop
+
+`plugin.toml` + `init.js` are the OpenCode Desktop GUI part (`contract =
+"1.22"`), enabled after the app's plugin approval prompt. It listens for the
+RPC event on the server event stream (`rpc.project-config.configInit`, via
+`Server.OnEvent`) and shows the same created / skipped / failed toast through
+the host `Toast` service (`duration: 8` seconds, variant `success` / `default`
+/ `error`), naming the file involved and filtered to the window's routed
+session or composer directory. No server change is needed — `index.ts` emits
+the same event for both parts.
+
 ## Checking it by hand
 
 1. In a project with no OpenCode config, run `/init-config` and confirm the
