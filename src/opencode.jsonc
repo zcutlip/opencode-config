@@ -273,7 +273,9 @@
 
   // Its required setup: the host's compaction would interfere, so it is off.
   "compaction": {
-    "auto": false
+    "auto": false,
+    "prune": false,
+    "background": false
   },
 
   // Local MLX server — the V1 `nativ` provider in the V2 shape.
@@ -310,5 +312,8 @@
         }
       }
     }
+  },
+  "experimental": {
+    "mcp_apps": true
   }
 }
