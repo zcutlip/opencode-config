@@ -1,0 +1,6 @@
+id = "git-status"
+name = "Git status"
+version = "1.0.0"
+contract = "1.22"
+description = "Uncommitted working-copy changes in the Desktop sidebar."
+entry = "init.js"
