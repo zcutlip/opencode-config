@@ -1,0 +1,7 @@
+id = "auto-approve"
+name = "Auto approve"
+version = "1.0.0"
+contract = "1.22"
+description = "Per-session runtime toggle for permission auto-accept."
+entry = "init.js"
+capabilities = ["server-write"]
