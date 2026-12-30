@@ -1,0 +1,6 @@
+id = "cache-watch"
+name = "Cache watch"
+version = "1.0.0"
+contract = "1.22"
+description = "Prompt-cache hit ratio and step sparkline for the routed session."
+entry = "init.js"
