@@ -49,6 +49,27 @@
       ]
     },
 
+    // General (built-in, overridden here): neutered on purpose (2026-12-30).
+    // Agents kept dumping general-purpose work here instead of using the
+    // specialist subagents, so the default is deny-everything and only local
+    // read-only discovery survives. No shell, no edits, no skills, no
+    // subagents, no web/MCP. The sensitive-read rules are re-stated after the
+    // broad read allow because agent rules append last and would otherwise
+    // turn the .env denies and workflow-state deny into allows.
+    "general": {
+      "permissions": [
+        { "action": "*", "resource": "*", "effect": "deny" },
+        { "action": "read", "resource": "*", "effect": "allow" },
+        { "action": "glob", "resource": "*", "effect": "allow" },
+        { "action": "grep", "resource": "*", "effect": "allow" },
+        { "action": "read", "resource": "*.env", "effect": "deny" },
+        { "action": "read", "resource": "*.env.*", "effect": "deny" },
+        { "action": "read", "resource": "*.env.example", "effect": "allow" },
+        { "action": "read", "resource": ".opencode/workflow-state/**", "effect": "deny" },
+        { "action": "read", "resource": "**/.opencode/workflow-state/**", "effect": "deny" }
+      ]
+    },
+
     // Explore (built-in, overridden by src/agents/explore.md — same-ID
     // override): structure-only code finding. The .md carries the behavioral
     // contract (no semantics, no edits, code-index first); this wiring adds
