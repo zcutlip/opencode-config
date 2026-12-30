@@ -59,6 +59,14 @@
   forms match permission allowlists — compound `cd <path> && ...` wrappers
   cannot be preapproved and will prompt every time.
 
+## Executable Scripts
+
+- An interpreted script that is a standalone program or entrypoint must carry
+  a shebang and the executable bit, and its docs/examples invoke it directly
+  (`./program`), never through the interpreter (`python3 ./program`). Making
+  a program that runs on its own depend on an external command to launch it
+  is as silly as `$ mach-o /bin/ls`.
+
 ## Tools
 
 **Code exploring & reading**
